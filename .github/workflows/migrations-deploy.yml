@@ -27,6 +27,8 @@ concurrency:
 
 env:
   PROJECT_REF: ufyphzxophtiryeaqpkr
+  # Session pooler for the project's region (not a secret).
+  POOLER_HOST: aws-1-us-east-1.pooler.supabase.com
 
 jobs:
   deploy:
@@ -35,7 +37,6 @@ jobs:
     # Required reviewers are configured on this environment in repo settings.
     environment: production
     env:
-      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
       UP_TO: ${{ inputs.up_to }}
     steps:
@@ -51,14 +52,24 @@ jobs:
         with:
           version: 2.106.0
 
-      - name: Link production
-        run: supabase link --project-ref "$PROJECT_REF" --password "$SUPABASE_DB_PASSWORD"
+      # No access token, no `supabase link`: connect with the password alone.
+      # (A token that can `link` must be able to read the service_role key.)
+      # Session pooler, because GitHub runners can't reach the IPv6-only direct host.
+      - name: Database URL
+        run: |
+          if [ -z "$SUPABASE_DB_PASSWORD" ]; then
+            echo "::error::Add SUPABASE_DB_PASSWORD to the production environment (see supabase/MIGRATIONS.md)"
+            exit 1
+          fi
+          enc=$(python3 -c 'import os, urllib.parse; print(urllib.parse.quote(os.environ["SUPABASE_DB_PASSWORD"], safe=""))')
+          echo "::add-mask::$enc"
+          echo "DB_URL=postgresql://postgres.${PROJECT_REF}:${enc}@${POOLER_HOST}:5432/postgres" >> "$GITHUB_ENV"
 
       # Refuse to deploy on top of changes the repo doesn't know about.
       - name: No drift
         run: |
           set -o pipefail
-          supabase migration list --linked --password "$SUPABASE_DB_PASSWORD" \
+          supabase migration list --db-url "$DB_URL" \
             | python3 .github/scripts/migration_drift.py
 
       # `db push` applies every pending file, so hold back the ones after
@@ -82,15 +93,15 @@ jobs:
       # pending ones (the Nov 2026 hotfix went in first), which plain
       # `db push` refuses. File order is still enforced by ci.yml.
       - name: What would be applied
-        run: supabase db push --linked --include-all --dry-run --password "$SUPABASE_DB_PASSWORD"
+        run: supabase db push --db-url "$DB_URL" --include-all --dry-run
 
       - name: Apply
         if: ${{ !inputs.dry_run }}
-        run: supabase db push --linked --include-all --yes --password "$SUPABASE_DB_PASSWORD"
+        run: supabase db push --db-url "$DB_URL" --include-all --yes
 
       - name: Production after
         if: ${{ !inputs.dry_run }}
         run: |
           set -o pipefail
-          supabase migration list --linked --password "$SUPABASE_DB_PASSWORD" \
+          supabase migration list --db-url "$DB_URL" \
             | python3 .github/scripts/migration_drift.py

@@ -67,11 +67,14 @@ Settings → Environments, create two:
 
 | Environment | Deployment branches | Required reviewers | Secrets |
 |---|---|---|---|
-| `production` | `main` only | yes | `SUPABASE_ACCESS_TOKEN`, `SUPABASE_DB_PASSWORD` |
-| `production-check` | `main` only | no (it runs daily) | the same two |
+| `production` | `main` only | yes | `SUPABASE_DB_PASSWORD` |
+| `production-check` | `main` only | no (it runs daily) | `SUPABASE_DB_PASSWORD` |
 
-- `SUPABASE_ACCESS_TOKEN`: supabase.com → Account → Access Tokens
-- `SUPABASE_DB_PASSWORD`: the production database password
+`SUPABASE_DB_PASSWORD` is the production database password. That's the only
+secret. The workflows connect through the session pooler with `--db-url` and
+never run `supabase link`, so **no Supabase access token is needed**. Don't add
+one: `link` requires the token to read API key secrets, which include the
+`service_role` key, so even a "read-only" token would expose the whole database.
 
 Protect `main` (require PR review) so nobody can push workflow changes straight
 to it. Follow-up worth doing: give `production-check` a read-only database
